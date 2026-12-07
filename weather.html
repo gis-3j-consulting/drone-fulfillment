@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3J Weather Tracker</title>
+<meta name="claude:search" content="A simulated storm front weather tracker on a night map of the greater Portland, Oregon metro area. A snow band with a drawn front line sweeps across the map on a snow radar, and made-up station readings, a countdown to the front reaching the office and the falling snow all change as it passes. Click a station to see temperature, wind, gusts, wind chill and visibility. Resembles a TV weather map during a winter storm.">
+<style>
+/* VOICE: calm, trustworthy weather desk with a winter-holiday finish
+   IDEA: an aviation weather display: station plots and radar over a night map
+   PICTURE: full-screen Portland metro map with a simulated snow band and front line sweeping across, station dots and wind arrows
+   COLOUR and TYPE: deep winter night, icy blue water, temperature colours on the dots, gold for 3J; Overpass
+   LAYOUT: map full bleed, header strip, conditions/forecast panel right, radar timeline bottom */
+@import url('https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap');
+:root{--bg:#07101c;--panel:rgba(9,19,33,.9);--line:rgba(150,190,230,.16);--txt:#e8f0f8;--mut:#8ea4bc;--gold:#ffcc4d;--red:#ff5a5f;--grn:#4fd18b;--ice:#8fd3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1.4 Overpass,"Segoe UI",system-ui,sans-serif;overflow:hidden}
+.mono{font-family:"Overpass Mono",ui-monospace,Consolas,monospace}
+a{color:var(--ice)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#map{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+#map.drag{cursor:grabbing}
+header{position:fixed;top:0;left:0;right:0;height:58px;display:flex;align-items:center;gap:18px;padding:0 16px;background:linear-gradient(180deg,rgba(6,14,26,.96),rgba(6,14,26,.82));border-bottom:1px solid var(--line);z-index:5}
+.brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.logo{width:36px;height:36px;border-radius:9px;background:var(--gold);color:#1a1300;font-weight:800;display:grid;place-items:center;font-size:15px;box-shadow:0 0 18px rgba(255,204,77,.35)}
+.brand b{font-size:16px;display:block;line-height:1.1}
+.brand span{font-size:12.5px;color:var(--mut)}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:var(--grn);border:1px solid rgba(79,209,139,.45);padding:2px 8px;border-radius:20px;white-space:nowrap}
+.live i{width:8px;height:8px;border-radius:50%;background:currentColor;animation:blink 1.6s infinite}
+.live.demo{color:var(--gold);border-color:rgba(255,204,77,.5)}
+.live.load{color:var(--mut);border-color:var(--line)}
+@keyframes blink{50%{opacity:.25}}
+.stats{display:flex;gap:8px;margin-left:auto;overflow:hidden}
+.chip{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:10px;padding:4px 10px;white-space:nowrap;text-align:right}
+.chip small{display:block;font-size:11px;color:var(--mut)}
+.chip strong{font-size:15px}
+@media(max-width:1100px){.chip.opt{display:none}}
+@media(max-width:700px){.brand span,.chip{display:none}.chip.keep{display:block}}
+</style>
+<header>
+  <div class="brand"><div class="logo">3J</div><div><b>Weather Tracker</b><span>Greater Portland metro · Storm front simulation</span></div></div>
+  <span class="live demo" id="liveTag"><i></i><span>SIMULATED</span></span>
+  <div class="stats">
+    <div class="chip keep"><small>At 3J base</small><strong id="cTemp" class="mono">--</strong></div>
+    <div class="chip"><small>Conditions</small><strong id="cText">--</strong></div>
+    <div class="chip opt"><small>Wind (mph)</small><strong id="cWind" class="mono">--</strong></div>
+    <div class="chip"><small id="cEtaK">Front reaches 3J</small><strong id="cEta" class="mono">--</strong></div>
+    <div class="chip opt"><small>Snow so far</small><strong id="cSnow" class="mono">--</strong></div>
+    <span id="cClock" hidden></span>
+  </div>
+</header>
+
+<style>
+#panel{position:fixed;top:70px;right:12px;bottom:12px;width:340px;background:var(--panel);border:1px solid var(--line);border-radius:14px;z-index:4;backdrop-filter:blur(6px);overflow-y:auto}
+#panel h2{font-size:13px;font-weight:800;margin:0;padding:14px 14px 6px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+#panel h2 span:last-child{font-weight:600}
+.note{margin:12px 14px 0;padding:10px 12px;border-radius:10px;font-size:13px;background:rgba(255,204,77,.12);color:#ffe7a6;border:1px solid rgba(255,204,77,.3)}
+.alert{margin:12px 14px 0;padding:10px 12px;border-radius:10px;font-size:13px;background:rgba(255,90,95,.14);border:1px solid rgba(255,90,95,.45)}
+.alert b{color:#ffb3b5;display:block;font-size:14px}
+.now{padding:4px 14px 12px}
+.big{display:flex;align-items:baseline;gap:12px}
+.big strong{font-size:52px;line-height:1;font-weight:800}
+.big span{font-size:17px;font-weight:600}
+.src{font-size:12.5px;color:var(--mut);margin:6px 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:9px;padding:6px 9px}
+.grid small{display:block;font-size:11.5px;color:var(--mut)}
+.grid b{font-size:14.5px;font-family:"Overpass Mono",monospace;font-weight:600;white-space:nowrap}
+.fc,.st{display:grid;gap:8px;align-items:center;padding:8px 14px;border-top:1px solid rgba(150,190,230,.07)}
+.fc{grid-template-columns:92px 1fr auto}
+.fc .n{font-weight:800;font-size:13.5px}.fc .d{font-size:13px;color:#c9d6e4}.fc .d small{display:block;color:var(--mut);font-size:12px}
+.fc .t{font-size:18px;font-weight:800;text-align:right;white-space:nowrap}
+.st{grid-template-columns:16px 1fr auto;cursor:pointer}
+.st:hover{background:rgba(255,255,255,.04)}
+.st.sel{background:rgba(255,204,77,.1);box-shadow:inset 3px 0 0 var(--gold)}
+.dot{width:14px;height:14px;border-radius:50%}
+.st .n{font-weight:800;font-size:13.5px}.st .n small{font-weight:400;color:var(--mut)}
+.st .d{font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st .t{font-size:17px;font-weight:800;text-align:right;white-space:nowrap}
+.pad{height:12px}
+#tog{display:none;position:fixed;right:12px;top:70px;z-index:6;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:inherit;font-weight:800;min-height:44px}
+@media(max-width:900px){#panel{display:none;top:122px;left:12px;right:12px;width:auto;bottom:90px}#panel.open{display:block}#tog{display:block}}
+</style>
+<button id="tog">Conditions</button>
+<aside id="panel"><div id="pbody"></div></aside>
+
+<style>
+#rbar{position:fixed;bottom:12px;left:12px;right:366px;margin:0 auto;max-width:640px;z-index:4;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 12px;display:flex;align-items:center;gap:12px;backdrop-filter:blur(6px)}
+#rbar button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--txt);font-size:16px;cursor:pointer;flex:none}
+#rbar input[type=range]{flex:1;accent-color:var(--gold);height:30px}
+#rtime{font-size:13px;white-space:nowrap;min-width:118px}
+#rtime small{display:block;color:var(--mut);font-size:11px}
+.leg{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--mut);flex:none}
+.leg i{display:block;width:96px;height:8px;border-radius:4px;background:linear-gradient(90deg,#6ea0fa,#96c3ff,#e1eeff,#f5aaeb,#cd5ad7,#aa3cc8)}
+.ol{display:flex;gap:6px;align-items:flex-end;padding:4px 14px 2px;height:84px}.ol div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}.ol i{display:block;width:100%;border-radius:4px 4px 2px 2px}.ol small{font-size:11px;color:var(--mut);font-family:"Overpass Mono",monospace}
+@media(max-width:900px){#rbar{right:12px}.leg{display:none}}
+#ctl{position:fixed;bottom:84px;z-index:4;display:flex;flex-direction:column;gap:6px;right:366px}
+#ctl button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:19px;cursor:pointer}
+#ctl button:hover{background:rgba(40,60,90,.9)}
+#ctl button[aria-pressed=false]{opacity:.5}
+@media(max-width:900px){#ctl{right:12px;bottom:auto;top:122px}}
+#credit{position:fixed;left:12px;bottom:70px;font-size:11.5px;color:rgba(200,215,230,.7);z-index:3}
+#credit a{color:rgba(170,215,255,.9)}
+@media(max-width:900px){#credit{bottom:76px}}
+</style>
+<div id="rbar">
+  <button id="play" title="Play or pause radar">❚❚</button>
+  <div id="rtime" class="mono">Radar<small>loading</small></div>
+  <div style="flex:1"></div>
+  <div class="leg"><i></i><span>Snow: light to heavy</span></div>
+</div>
+<div id="ctl">
+  <button id="zin" title="Zoom in">+</button>
+  <button id="zout" title="Zoom out">−</button>
+  <button id="home" title="Reset view">⌂</button>
+  <button id="radar" title="Show or hide radar" aria-pressed="true">◉</button>
+  <button id="fx" title="Show or hide falling snow or rain" aria-pressed="true">❄</button>
+</div>
+<div id="credit">Simulated storm front for 3J holiday fun · not real weather data</div>
+<canvas id="map"></canvas>
+
+<script>
+{
+/* ================= GEOGRAPHY (lon, lat), generalized ================= */
+const DEG=Math.PI/180, COS=Math.cos(45.5*DEG), MI=69.0;
+const HQ={lon:-122.7898,lat:45.4567,name:'3J Drone Fulfillment Center',addr:'9600 SW Nimbus Ave · Beaverton'};
+const BOUNDS={w:-123.12,e:-122.36,s:45.235,n:45.705};
+
+const COLUMBIA=[[-122.28,45.545],[-122.34,45.548],[-122.38,45.556],[-122.43,45.566],[-122.49,45.576],[-122.55,45.586],[-122.60,45.598],[-122.65,45.611],[-122.69,45.617],[-122.73,45.628],[-122.765,45.648],[-122.79,45.672],[-122.80,45.70],[-122.81,45.75]];
+const WILLAMETTE=[[-122.90,45.29],[-122.83,45.295],[-122.78,45.300],[-122.72,45.325],[-122.67,45.338],[-122.615,45.354],[-122.632,45.38],[-122.655,45.40],[-122.664,45.43],[-122.659,45.46],[-122.664,45.49],[-122.670,45.515],[-122.668,45.532],[-122.680,45.552],[-122.71,45.566],[-122.745,45.585],[-122.763,45.61],[-122.770,45.64],[-122.772,45.652]];
+const SMALL_RIVERS=[
+ [[-122.605,45.375],[-122.56,45.392],[-122.50,45.40],[-122.45,45.398],[-122.39,45.38],[-122.33,45.36]],            // Clackamas
+ [[-123.12,45.48],[-123.05,45.468],[-122.99,45.462],[-122.95,45.432],[-122.90,45.40],[-122.86,45.382],[-122.80,45.374],[-122.762,45.386],[-122.72,45.372],[-122.66,45.348]], // Tualatin
+ [[-122.385,45.553],[-122.378,45.52],[-122.37,45.48],[-122.33,45.44],[-122.29,45.41]],                             // Sandy
+ [[-122.77,45.625],[-122.80,45.64],[-122.83,45.67],[-122.86,45.70]]                                                   // Multnomah Channel
+];
+const LAKES=[[-122.725,45.675,0.014,0.011],[-122.690,45.412,0.018,0.0025]];
+const PARKS=[[[-122.84,45.61],[-122.79,45.585],[-122.745,45.55],[-122.712,45.53],[-122.70,45.535],[-122.72,45.555],[-122.77,45.59],[-122.82,45.625]],
+ [[-122.69,45.45],[-122.675,45.452],[-122.672,45.432],[-122.688,45.43]],[[-122.505,45.497],[-122.49,45.497],[-122.49,45.483],[-122.507,45.484]],
+ [[-122.598,45.515],[-122.589,45.515],[-122.589,45.507],[-122.598,45.507]],[[-122.90,45.455],[-122.87,45.455],[-122.865,45.44],[-122.895,45.438]]];
+const HILLS=[[-122.78,45.57,0.05],[-122.97,45.37,0.06],[-122.88,45.45,0.03],[-122.55,45.45,0.03],[-122.42,45.44,0.05],[-122.70,45.49,0.025]];
+
+const ROADS=[
+ {n:'5',t:'I',lbl:[-122.765,45.355],p:[[-122.775,45.25],[-122.772,45.30],[-122.765,45.38],[-122.75,45.43],[-122.72,45.47],[-122.69,45.50],[-122.674,45.515],[-122.667,45.54],[-122.675,45.58],[-122.68,45.61],[-122.670,45.64],[-122.66,45.70],[-122.66,45.75]]},
+ {n:'205',t:'I',lbl:[-122.565,45.50],p:[[-122.765,45.375],[-122.70,45.362],[-122.65,45.36],[-122.595,45.372],[-122.572,45.41],[-122.565,45.46],[-122.565,45.53],[-122.56,45.57],[-122.55,45.595],[-122.56,45.64],[-122.62,45.70],[-122.66,45.73]]},
+ {n:'84',t:'I',lbl:[-122.47,45.545],p:[[-122.668,45.531],[-122.62,45.533],[-122.55,45.535],[-122.47,45.545],[-122.39,45.54],[-122.28,45.55]]},
+ {n:'405',t:'I',lbl:null,p:[[-122.676,45.505],[-122.686,45.515],[-122.687,45.530],[-122.676,45.537]]},
+ {n:'26',t:'US',lbl:[-122.93,45.547],p:[[-122.687,45.515],[-122.73,45.51],[-122.78,45.508],[-122.82,45.518],[-122.88,45.535],[-122.97,45.555],[-123.05,45.565],[-123.15,45.60]]},
+ {n:'217',t:'OR',lbl:[-122.80,45.475],p:[[-122.80,45.51],[-122.806,45.49],[-122.795,45.47],[-122.785,45.445],[-122.755,45.424]]},
+ {n:'14',t:'WA',lbl:[-122.50,45.595],p:[[-122.67,45.62],[-122.60,45.608],[-122.52,45.598],[-122.45,45.585],[-122.38,45.58]]}
+];
+const CITIES=[
+ ['Portland',-122.676,45.523,1,1400,.045],['Beaverton',-122.803,45.487,2,450,.02],['Hillsboro',-122.990,45.523,2,400,.022],
+ ['Gresham',-122.431,45.498,2,350,.022],['Vancouver',-122.661,45.639,2,500,.035],['Tigard',-122.771,45.431,3,250,.015],
+ ['Lake Oswego',-122.670,45.421,3,180,.014],['Milwaukie',-122.639,45.446,3,150,.012],['Happy Valley',-122.530,45.447,3,180,.016],
+ ['Oregon City',-122.607,45.357,3,160,.014],['Tualatin',-122.764,45.384,3,130,.012],['West Linn',-122.640,45.365,4,100,.012],
+ ['Wilsonville',-122.774,45.300,3,120,.014],['Sherwood',-122.840,45.356,4,90,.011],['Forest Grove',-123.111,45.520,3,100,.012],
+ ['Troutdale',-122.387,45.539,4,100,.011],['Camas',-122.399,45.587,3,120,.013],['Clackamas',-122.570,45.408,4,160,.015],
+ ['Aloha',-122.867,45.494,4,200,.016],['Fairview',-122.433,45.539,4,60,.008],['Cornelius',-123.060,45.520,4,50,.008]
+];
+const DESTS=[
+ ['Pearl District',-122.682,45.528],['Hawthorne',-122.625,45.512],['Alberta Arts',-122.645,45.559],['St. Johns',-122.750,45.590],
+ ['Sellwood',-122.651,45.464],['Cedar Mill',-122.800,45.525],['Orenco',-122.905,45.533],['Tanasbourne',-122.845,45.535],
+ ['Bethany',-122.840,45.560],['Murrayhill',-122.840,45.440],['King City',-122.805,45.410],['Bridgeport Village',-122.750,45.396],
+ ['Lake Oswego',-122.670,45.421],['Oregon City',-122.607,45.357],['Happy Valley',-122.530,45.447],['Gresham',-122.431,45.498],
+ ['Troutdale',-122.387,45.539],['Downtown Vancouver',-122.672,45.628],['Hazel Dell',-122.660,45.680],['Camas',-122.399,45.587],
+ ['Mt. Tabor',-122.594,45.512],['Wilsonville',-122.774,45.300],['Sherwood',-122.840,45.356],['Forest Grove',-123.100,45.520],
+ ['Aloha',-122.870,45.490],['Raleigh Hills',-122.750,45.484],['Multnomah Village',-122.712,45.468],['Clackamas Town Center',-122.570,45.435],
+ ['PDX Terminal',-122.597,45.589],['Hillsboro Downtown',-122.990,45.523],['Tigard Main St',-122.771,45.431],['Tualatin Commons',-122.764,45.384],
+ ['Milwaukie Bay',-122.639,45.446],['Fairview',-122.433,45.539],['Kenton',-122.690,45.583],['Laurelhurst',-122.627,45.527]
+];
+const ITEMS=[['Fancy Car','🚗',3.2],['Big LEGO Santa','🎅',2.8],['Hand-Carved Santa Ornament','🎄',0.3],['Sugar Cookie','🍪',0.1],['Latte','☕',0.9],['Scarf','🧣',0.5],['Beanie','🧶',0.3],['Snowball','❄️',0.4]];
+const GIFT=['#e63946','#2a9d8f','#f4a261','#e9c46a','#8ecae6','#b5179e','#06d6a0','#ff7f50','#9b5de5','#4cc9f0'];
+const NAMES=['Holly B.','Noel K.','Ivy M.','Nick S.','Carol D.','Gus F.','Joy T.','Eve R.','Frosty W.','Belle A.','Jules P.','Merry L.','Garland H.','Kris K.','Tinsel O.','Sterling V.','Winter J.','Dash N.'];
+const FLEET=['DASHER','DANCER','PRANCER','VIXEN','COMET','CUPID','DONNER','BLITZEN','RUDOLPH','OLIVE','SPARKLE','JINGLES'];
+
+/* ================= helpers ================= */
+const rnd=(a,b)=>a+Math.random()*(b-a), pick=a=>a[Math.floor(Math.random()*a.length)];
+function seeded(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function gauss(r){let u=0,v=0;while(!u)u=r();while(!v)v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+const miles=(a,b)=>Math.hypot((b[0]-a[0])*COS*MI,(b[1]-a[1])*MI);
+function segDist(p,a,b){const ax=a[0]*COS,ay=a[1],bx=b[0]*COS,by=b[1],px=p[0]*COS,py=p[1];const dx=bx-ax,dy=by-ay;const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(px-ax-t*dx,py-ay-t*dy)}
+const lineDist=(p,L)=>{let m=1e9;for(let i=1;i<L.length;i++)m=Math.min(m,segDist(p,L[i-1],L[i]));return m};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtT=d=>d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+
+/* house lights, generated once */
+const LIGHTS=[];{const r=seeded(1225);for(const c of CITIES){for(let i=0;i<c[4];i++){const p=[c[1]+gauss(r)*c[5]/COS,c[2]+gauss(r)*c[5]*0.8];
+ if(lineDist(p,COLUMBIA)<0.008||lineDist(p,WILLAMETTE)<0.0035)continue;LIGHTS.push([p[0],p[1],0.25+r()*0.75,r()<0.12])}}}
+
+/* ================= canvas + view ================= */
+const cv=document.getElementById('map'),ctx=cv.getContext('2d');
+const base=document.createElement('canvas'),bctx=base.getContext('2d');
+let W=0,H=0,DPR=1,view={lon:0,lat:0,k:1800},baseDirty=true,snowOn=true;
+const panelW=()=>W>900?366:0;
+function P(lon,lat){return[(lon-view.lon)*COS*view.k+W/2,(view.lat-lat)*view.k+H/2]}
+function U(x,y){return[(x-W/2)/(COS*view.k)+view.lon,view.lat-(y-H/2)/view.k]}
+function fit(){const top=58,bot=W>900?70:80,aw=W-panelW(),ah=H-top-bot;
+ view.k=Math.min(aw/((BOUNDS.e-BOUNDS.w)*COS),ah/(BOUNDS.n-BOUNDS.s))*0.97;
+ view.lon=(BOUNDS.w+BOUNDS.e)/2+(panelW()/2)/(COS*view.k);view.lat=(BOUNDS.s+BOUNDS.n)/2+((top-bot)/2)/view.k;baseDirty=true}
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;
+ for(const c of[cv,base]){c.width=W*DPR;c.height=H*DPR}fit();initSnow()}
+const KMIN=()=>Math.min(W,H)*1.2,KMAX=40000;
+function zoomAt(x,y,f){const [lon,lat]=U(x,y);view.k=Math.max(KMIN(),Math.min(KMAX,view.k*f));
+ view.lon=lon-(x-W/2)/(COS*view.k);view.lat=lat+(y-H/2)/view.k;baseDirty=true}
+
+function smooth(c,pts){c.beginPath();const q=pts.map(p=>P(p[0],p[1]));c.moveTo(q[0][0],q[0][1]);
+ for(let i=1;i<q.length-1;i++){const mx=(q[i][0]+q[i+1][0])/2,my=(q[i][1]+q[i+1][1])/2;c.quadraticCurveTo(q[i][0],q[i][1],mx,my)}
+ const l=q[q.length-1];c.lineTo(l[0],l[1])}
+function poly(c,pts){c.beginPath();pts.forEach((p,i)=>{const [x,y]=P(p[0],p[1]);i?c.lineTo(x,y):c.moveTo(x,y)});c.closePath()}
+function halo(c,t,x,y,fill,size,weight,ls){c.font=`${weight} ${size}px Overpass, "Segoe UI", sans-serif`;if(ls)c.letterSpacing=ls+'px';
+ c.lineWidth=4;c.strokeStyle='rgba(5,12,22,.9)';c.lineJoin='round';c.strokeText(t,x,y);c.fillStyle=fill;c.fillText(t,x,y);if(ls)c.letterSpacing='0px'}
+
+/* ================= basemap ================= */
+function drawBase(){const c=bctx,k=view.k;c.setTransform(DPR,0,0,DPR,0,0);
+ let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0d1b2e');g.addColorStop(1,'#08121f');c.fillStyle=g;c.fillRect(0,0,W,H);
+ for(const h of HILLS){const [x,y]=P(h[0],h[1]),r=h[2]*k;g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'rgba(210,230,255,.07)');g.addColorStop(1,'rgba(210,230,255,0)');c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)}
+ for(const ct of CITIES){const [x,y]=P(ct[1],ct[2]),r=ct[5]*k*2.4;g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'rgba(255,190,120,.13)');g.addColorStop(1,'rgba(255,190,120,0)');c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)}
+ c.fillStyle='rgba(70,140,100,.16)';for(const p of PARKS){poly(c,p);c.fill()}
+ // graticule
+ c.strokeStyle='rgba(150,190,230,.07)';c.lineWidth=1;c.font='600 11px "Overpass Mono", monospace';c.fillStyle='rgba(150,190,230,.45)';
+ const step=k>6000?0.02:k>3000?0.05:0.1,[l0,t0]=U(0,0),[l1,b1]=U(W,H);
+ for(let lo=Math.ceil(l0/step)*step;lo<l1;lo+=step){const [x]=P(lo,0);c.beginPath();c.moveTo(x,58);c.lineTo(x,H);c.stroke();c.fillText(Math.abs(lo).toFixed(2)+'°W',x+4,74)}
+ for(let la=Math.ceil(b1/step)*step;la<t0;la+=step){const [,y]=P(0,la);c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke();if(y>90)c.fillText(la.toFixed(2)+'°N',6,y-4)}
+ // house lights
+ const ls=Math.max(1,Math.min(2.2,k/2200));
+ for(const p of LIGHTS){const [x,y]=P(p[0],p[1]);if(x<-5||y<-5||x>W+5||y>H+5)continue;
+  c.fillStyle=p[3]?`rgba(255,120,110,${p[2]*.8})`:`rgba(255,214,150,${p[2]*.55})`;c.fillRect(x,y,ls,ls)}
+ // water
+ c.lineCap='round';c.lineJoin='round';
+ const river=(L,w)=>{smooth(c,L);c.strokeStyle='#4a86ad';c.lineWidth=w+1.6;c.stroke();smooth(c,L);c.strokeStyle='#1d4867';c.lineWidth=w;c.stroke()};
+ for(const L of SMALL_RIVERS)river(L,Math.max(1.2,0.0009*k));
+ river(WILLAMETTE,Math.max(2.5,0.0022*k));river(COLUMBIA,Math.max(5,0.006*k));
+ for(const l of LAKES){const [x,y]=P(l[0],l[1]);c.beginPath();c.ellipse(x,y,l[2]*k*COS,l[3]*k,0,0,7);c.fillStyle='#1d4867';c.fill();c.strokeStyle='#4a86ad';c.lineWidth=1.5;c.stroke()}
+ // roads
+ for(const r of ROADS){smooth(c,r.p);c.strokeStyle='rgba(5,12,22,.85)';c.lineWidth=5;c.stroke();smooth(c,r.p);c.strokeStyle=r.t==='I'?'rgba(225,235,245,.62)':'rgba(190,205,220,.42)';c.lineWidth=r.t==='I'?2.2:1.6;c.stroke()}
+ for(const r of ROADS){if(!r.lbl)continue;const [x,y]=P(r.lbl[0],r.lbl[1]);const t=(r.t==='I'?'':r.t+' ')+r.n;c.font='800 10.5px Overpass, sans-serif';
+  const w=c.measureText(t).width+10;c.fillStyle=r.t==='I'?'#2b5aa8':'#f3f1e6';c.strokeStyle='#fff';c.lineWidth=1.2;c.beginPath();c.roundRect(x-w/2,y-8,w,16,r.t==='I'?[7,7,4,4]:4);c.fill();c.stroke();
+  c.fillStyle=r.t==='I'?'#fff':'#111';c.textAlign='center';c.fillText(t,x,y+4);c.textAlign='left'}
+ // water + state labels
+ c.textAlign='center';
+ const wl=(t,lon,lat,a)=>{const [x,y]=P(lon,lat);c.save();c.translate(x,y);c.rotate(a);c.font='italic 600 12px Overpass, sans-serif';c.fillStyle='rgba(143,211,255,.75)';c.fillText(t,0,0);c.restore()};
+ wl('Columbia River',-122.52,45.590,-0.17);wl('Willamette River',-122.645,45.48,-1.45);wl('Tualatin River',-122.93,45.405,0.6);wl('Clackamas River',-122.47,45.388,-0.05);
+ halo(c,'WASHINGTON',...P(-122.50,45.665),'rgba(200,215,230,.38)',13,800,4);halo(c,'OREGON',...P(-122.45,45.34),'rgba(200,215,230,.38)',13,800,4);
+ for(const ct of CITIES){if(ct[3]===4&&k<2600)continue;const [x,y]=P(ct[1],ct[2]);
+  const s=ct[3]===1?22:ct[3]===2?15:ct[3]===3?13:12;halo(c,ct[3]===1?ct[0].toUpperCase():ct[0],x,y-6,ct[3]===1?'#ffffff':'rgba(232,240,248,.86)',s,ct[3]<=2?800:600,ct[3]===1?3:0)}
+ c.textAlign='left';
+ // scale bar + north arrow
+ const ppm=k/MI;let m=[0.5,1,2,5,10,20].find(v=>v*ppm>=70)||20;const L=m*ppm,x0=18,y0=H-30;
+ c.strokeStyle='#e8f0f8';c.lineWidth=2;c.beginPath();c.moveTo(x0,y0-5);c.lineTo(x0,y0);c.lineTo(x0+L,y0);c.lineTo(x0+L,y0-5);c.stroke();
+ halo(c,m+(m===1?' mile':' miles'),x0,y0-9,'#e8f0f8',12,600);
+ c.fillStyle='#e8f0f8';c.beginPath();c.moveTo(x0+L+30,y0-30);c.lineTo(x0+L+38,y0-8);c.lineTo(x0+L+30,y0-13);c.lineTo(x0+L+22,y0-8);c.closePath();c.fill();
+ halo(c,'N',x0+L+25,y0+6,'#e8f0f8',12,800);
+}
+
+
+
+/* ================= STORM FRONT SCENARIO (simulated, not connected to live data) ================= */
+// A snow band rides in from the west-southwest over cold east wind out of the Gorge (the classic Portland setup),
+// sweeps across the metro, and loops. Station readings, the falling snow and the arrival countdown all follow the front.
+const STN=[
+ {id:'KHIO',name:'Hillsboro Airport',lon:-122.9498,lat:45.5404,dt:0},
+ {id:'KPDX',name:'Portland Intl Airport',lon:-122.6093,lat:45.5958,dt:-1},
+ {id:'KTTD',name:'Troutdale Airport',lon:-122.4012,lat:45.5494,dt:-3},
+ {id:'KVUO',name:'Pearson Field, Vancouver',lon:-122.6565,lat:45.6205,dt:-1},
+ {id:'KUAO',name:'Aurora State Airport',lon:-122.7700,lat:45.2471,dt:1}
+];
+const BASE_ID='KHIO';
+let selId=BASE_ID,fxOn=true,radarOn=true,playing=true,snowTotal=5.8,gust=0,gustTarget=0,nextGust=3;
+const COMP=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const comp=d=>d==null?'':COMP[Math.round((((d%360)+360)%360)/22.5)%16];
+const chill=(t,v)=>v<3||t>50?t:35.74+.6215*t-35.75*v**.16+.4275*t*v**.16;
+
+/* ---- front geometry, in scaled degrees (x = lon*COS, y = lat) ---- */
+const MB=70*DEG,MX=Math.sin(MB),MY=Math.cos(MB);          // front moves toward bearing 70 (ENE)
+const UX=-MY,UY=MX;                                       // along-front direction
+const O={x:-122.74*COS,y:45.47};
+const proj=(lon,lat)=>{const x=lon*COS-O.x,y=lat-O.y;return[x*MX+y*MY,x*UX+y*UY]};
+const corners=[[BOUNDS.w,BOUNDS.s],[BOUNDS.w,BOUNDS.n],[BOUNDS.e,BOUNDS.s],[BOUNDS.e,BOUNDS.n]].map(c=>proj(c[0],c[1])[0]);
+const D0=Math.min(...corners)-.06,D1=Math.max(...corners)+.42;
+const CROSS=105,REST=6,SIM_PER_SEC=1.25;                  // real seconds to cross; sim minutes per real second
+const SPEED=(D1-D0)/CROSS;
+// simulated clock starts at 6:00 PM today
+let fd=D0,seed=1,simStart=(()=>{const d=new Date();d.setHours(18,0,0,0);return d.getTime()})(),simMin=0,resting=0;
+
+// smooth value noise for a lumpy, realistic band
+function hash(x,y){let h=(x*374761393+y*668265263+seed*144665)|0;h=(h^(h>>>13))*1274126177|0;return((h^(h>>>16))>>>0)/4294967296}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,sx=xf*xf*(3-2*xf),sy=yf*yf*(3-2*yf);
+ const a=hash(xi,yi),b=hash(xi+1,yi),c=hash(xi,yi+1),d=hash(xi+1,yi+1);return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy}
+// intensity 0..1 at a point for front position d
+function intensity(lon,lat,d,noisy=true){const [s0,u]=proj(lon,lat);
+ const bow=.035*Math.cos(u*4.2+seed)+.02*Math.sin(u*9+seed*2);      // the band bulges and kinks along its length
+ const s=s0-d-bow;                                                  // s>0: ahead of the leading edge
+ let v=s>0?Math.exp(-s/.012)*.45:s>-.07?.95:s>-.42?.95*Math.exp((s+.07)/.13):0;
+ if(s<=0&&s>-.07)v=.5+.38*Math.min(1,-s/.02);
+ if(noisy&&v>0){const n=vnoise((s0-d)*38+seed*7,u*30)*.6+vnoise((s0-d)*90,u*75+3)*.4;v*=.38+.72*n}
+ return Math.max(0,Math.min(1,v))}
+const frontS=(lon,lat,d)=>{const [s0,u]=proj(lon,lat);return s0-d-(.035*Math.cos(u*4.2+seed)+.02*Math.sin(u*9+seed*2))};
+
+/* ---- station readings follow the front ---- */
+function condText(i,s){if(i<.05)return s>0?'Overcast':'Clearing, Patchy Blowing Snow';if(i<.25)return'Light Snow';if(i<.5)return'Snow';if(i<.75)return'Heavy Snow, Blowing Snow';return'Blizzard'}
+function obsAt(st){const i=intensity(st.lon,st.lat,fd),s=frontS(st.lon,st.lat,fd),behind=Math.min(1,Math.max(0,-s/.3));
+ const g=1+gust*.25,spd=(11+i*30+behind*6)*g*(st.id==='KTTD'?1.35:1);
+ const ss=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)};
+ // 34 to 35 ahead of the front, about 26 in the band, down into the teens behind it
+ const tgt=35-ss(.06,-.07,s)*9-ss(-.07,-.4,s)*8+st.dt*.5;st.tc=st.tc==null?tgt:st.tc+(tgt-st.tc)*.35;
+ return{i,s,t:st.tc,dir:95-behind*45+(Math.random()-.5)*10,spd,gust:spd*(1.35+Math.random()*.25),
+  vis:Math.max(.05,10*Math.pow(1-i,3.2)*(1-gust*.3)),rh:78+Math.round(i*15),inHg:29.96-i*.1-(1-behind)*.04,text:condText(i,s),time:simNow()}}
+function simNow(){return new Date(simStart+simMin*60000)}
+function tick(){for(const s of STN){const o=obsAt(s);o.dew=o.t-2-Math.round(o.i*2);o.wc=chill(o.t,o.spd);s.obs=o}ui()}
+
+/* ---- arrival estimate at the 3J base ---- */
+function etaText(){const s=frontS(HQ.lon,HQ.lat,fd),i=intensity(HQ.lon,HQ.lat,fd,false);
+ if(resting>0)return{k:'Next band',v:'forming offshore'};
+ if(s>0){const m=s/SPEED*SIM_PER_SEC;const at=new Date(simNow().getTime()+m*60000);return{k:'Front reaches 3J',v:`${Math.round(m)} min · ${tm(at)}`}}
+ if(i>.3)return{k:'Front at 3J',v:'overhead now'};return{k:'Front at 3J',v:'passed, tapering'}}
+
+/* ================= UI ================= */
+const tcol=t=>t==null?'#6b7d90':t<10?'#d4b8ff':t<20?'#b39ddb':t<32?'#8fd3ff':t<45?'#62c7c0':'#9bd66b';
+const deg=v=>v==null?'n/a':Math.round(v)+'°';
+const windTxt=o=>`${comp(o.dir)} ${Math.round(o.spd)} G${Math.round(o.gust)}`;
+const tm=d=>d?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'n/a';
+const vis=v=>v<.25?'< 1/4 mi':v>=10?'10+ mi':v.toFixed(1)+' mi';
+const icol=v=>v<.08?'rgba(120,150,190,.25)':v<.3?'#8fbaff':v<.5?'#c9e0ff':v<.75?'#f2f6ff':'#e48ae8';
+function radarLabel(){document.getElementById('rtime').innerHTML=`${tm(simNow())}<small>${playing?'simulated radar':'paused'}</small>`}
+function outlook(){const out=[];for(let k=0;k<=8;k++){const m=k*15,d=fd+SPEED*m/SIM_PER_SEC;out.push({m,v:resting>0&&k===0?0:intensity(HQ.lon,HQ.lat,Math.min(d,D1+1),false)})}return out}
+function ui(){const b=STN.find(s=>s.id===BASE_ID).obs,e=etaText();
+ document.getElementById('cTemp').textContent=deg(b.t)+'F';document.getElementById('cText').textContent=b.text;
+ document.getElementById('cWind').textContent=windTxt(b)+' mph';document.getElementById('cSnow').textContent=snowTotal.toFixed(1)+' in';
+ document.getElementById('cEtaK').textContent=e.k;document.getElementById('cEta').textContent=e.v;
+ const s=STN.find(x=>x.id===selId),o=s.obs;let h='';
+ h+=`<div class="note">Simulated storm front for 3J holiday fun. Not real weather data.</div>`;
+ h+=`<div class="alert"><b>Blizzard Warning (simulated)</b>Snow band moving east-northeast across the metro with gusty east winds and whiteouts. Travel is not advised.</div>`;
+ h+=`<h2><span>${esc(e.k)}</span><span class="mono">${esc(e.v)}</span></h2>`;
+ const ol=outlook();h+=`<div class="ol">${ol.map(p=>`<div><i style="height:${Math.max(4,Math.round(p.v*56))}px;background:${icol(p.v)}"></i><small>${p.m?'+'+p.m:'now'}</small></div>`).join('')}</div>
+ <div class="src" style="padding:0 14px">Snow intensity at 3J base, next 2 hours</div>`;
+ h+=`<h2><span>${s.id===BASE_ID?'Now at 3J base':'Now at '+esc(s.name)}</span><span class="mono">${esc(s.id)}</span></h2>
+ <div class="now"><div class="big"><strong style="color:${tcol(o.t)}">${deg(o.t)}</strong><span>${esc(o.text)}</span></div>
+  <div class="src">${esc(s.name)} · ${tm(o.time)}</div>
+  <div class="grid"><div><small>Wind</small><b>${comp(o.dir)} ${Math.round(o.spd)} mph</b></div><div><small>Gusts</small><b>${Math.round(o.gust)} mph</b></div>
+  <div><small>Wind chill</small><b>${deg(o.wc)}F</b></div><div><small>Visibility</small><b>${vis(o.vis)}</b></div>
+  <div><small>Humidity</small><b>${o.rh}%</b></div><div><small>Pressure</small><b>${o.inHg.toFixed(2)} in</b></div></div></div>`;
+ h+=`<h2><span>Stations</span><span>front position</span></h2>`+STN.map(x=>{const q=x.obs;const where=q.i>.3?'in the band':q.s>0?'ahead':'behind';return`<div class="st${x.id===selId?' sel':''}" data-id="${x.id}"><i class="dot" style="background:${tcol(q.t)}"></i>
+  <div><div class="n">${esc(x.id)} <small>${esc(x.name)}</small></div><div class="d">${esc(q.text)} · ${windTxt(q)} · ${where}</div></div><div class="t mono">${deg(q.t)}</div></div>`}).join('')+'<div class="pad"></div>';
+ const pb=document.getElementById('panel'),st=pb.scrollTop;document.getElementById('pbody').innerHTML=h;pb.scrollTop=st;
+ document.getElementById('cClock').textContent=tm(new Date())}
+
+/* ================= SIMULATED RADAR (pixel field, colored like a snow radar) ================= */
+const rc=document.createElement('canvas'),rctx=rc.getContext('2d');let rAcc=1;
+const STOPS=[[.08,[110,160,250,0]],[.12,[110,160,250,90]],[.3,[150,195,255,140]],[.5,[225,238,255,175]],[.7,[245,170,235,190]],[.9,[205,90,215,205]],[1,[170,60,200,215]]];
+function rgba(v){if(v<STOPS[0][0])return null;for(let k=1;k<STOPS.length;k++)if(v<=STOPS[k][0]){const [a,ca]=STOPS[k-1],[b,cb]=STOPS[k],t=(v-a)/(b-a);return ca.map((c,j)=>c+(cb[j]-c)*t)}return STOPS[STOPS.length-1][1]}
+function buildRadar(){const S=5,w=Math.ceil(W/S),h=Math.ceil(H/S);if(rc.width!==w||rc.height!==h){rc.width=w;rc.height=h}
+ const img=rctx.createImageData(w,h),px=img.data;
+ if(resting<=0)for(let y=0;y<h;y++)for(let x=0;x<w;x++){const [lon,lat]=U(x*S+S/2,y*S+S/2);const c=rgba(intensity(lon,lat,fd));if(!c)continue;const k=(y*w+x)*4;px[k]=c[0];px[k+1]=c[1];px[k+2]=c[2];px[k+3]=c[3]}
+ rctx.putImageData(img,0,0)}
+function drawRadar(c,dt){if(!radarOn)return;rAcc+=dt;if(rAcc>.12||baseDirtyR){rAcc=0;baseDirtyR=false;buildRadar()}
+ c.save();c.imageSmoothingEnabled=true;c.globalAlpha=.85;c.drawImage(rc,0,0,W,H);c.restore();drawFrontLine(c)}
+let baseDirtyR=true;
+// leading edge drawn as a weather-map front with triangles
+function drawFrontLine(c){if(resting>0)return;const pts=[];for(let u=-1.2;u<=1.2;u+=.01){const bow=.035*Math.cos(u*4.2+seed)+.02*Math.sin(u*9+seed*2),s=fd+bow+.004;
+ const x=(O.x+s*MX+u*UX)/COS,y=O.y+s*MY+u*UY;pts.push(P(x,y))}
+ c.save();c.strokeStyle='rgba(90,160,255,.95)';c.lineWidth=2.5;c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.stroke();
+ c.fillStyle='rgba(90,160,255,.95)';let acc=0;for(let i=1;i<pts.length;i++){const [x0,y0]=pts[i-1],[x1,y1]=pts[i],L=Math.hypot(x1-x0,y1-y0);acc+=L;
+  if(acc>46&&x1>-20&&x1<W+20&&y1>40&&y1<H+20){acc=0;const tx=(x1-x0)/L,ty=(y1-y0)/L;let nx=-ty,ny=tx;const [ax,ay]=P(O.x/COS+MX/COS*.01,O.y+MY*.01),[bx,by]=P(O.x/COS,O.y);if(nx*(ax-bx)+ny*(ay-by)<0){nx=-nx;ny=-ny}
+   c.beginPath();c.moveTo(x1-tx*7,y1-ty*7);c.lineTo(x1+tx*7,y1+ty*7);c.lineTo(x1+nx*11,y1+ny*11);c.closePath();c.fill()}}
+ const mid=pts.find(p=>p[1]>H*.58&&p[1]<H*.72&&p[0]>0&&p[0]<W-panelW()-60);if(mid)halo(c,'STORM FRONT',mid[0]+14,mid[1]-10,'#a9cdff',12,800,2);c.restore()}
+
+/* ================= MAP SYMBOLS ================= */
+function drawHQ(c,time){const [x,y]=P(HQ.lon,HQ.lat);const f=(time*.4)%1;
+ c.beginPath();c.arc(x,y,12+f*40,0,7);c.strokeStyle=`rgba(255,204,77,${(1-f)*.5})`;c.lineWidth=1.5;c.stroke();
+ c.beginPath();for(let i=0;i<6;i++){const t=i*Math.PI/3+Math.PI/6;c.lineTo(x+Math.cos(t)*14,y+Math.sin(t)*14)}c.closePath();c.fillStyle='#ffcc4d';c.fill();c.strokeStyle='#fff';c.lineWidth=2;c.stroke();
+ c.fillStyle='#1a1300';c.font='800 11px Overpass, sans-serif';c.textAlign='center';c.fillText('3J',x,y+4);
+ c.textAlign='left';halo(c,'3J base',x+18,y+4,'#ffcc4d',12,800)}
+function drawStation(c,s){const o=s.obs;const [x,y]=P(s.lon,s.lat),R=19;
+ const a=(o.dir+180)*DEG,L=R+10+Math.min(46,o.spd*1.2),ux=Math.sin(a),uy=-Math.cos(a);
+ c.strokeStyle='rgba(232,240,248,.95)';c.lineWidth=2.4;c.beginPath();c.moveTo(x+ux*R,y+uy*R);c.lineTo(x+ux*L,y+uy*L);c.stroke();
+ c.fillStyle='rgba(232,240,248,.95)';c.beginPath();c.moveTo(x+ux*(L+8),y+uy*(L+8));c.lineTo(x+ux*L-uy*5.5,y+uy*L+ux*5.5);c.lineTo(x+ux*L+uy*5.5,y+uy*L-ux*5.5);c.closePath();c.fill();
+ if(s.id===selId){c.beginPath();c.arc(x,y,R+5,0,7);c.strokeStyle='#ffcc4d';c.lineWidth=2.5;c.stroke()}
+ c.beginPath();c.arc(x,y,R,0,7);c.fillStyle=tcol(o.t);c.fill();c.strokeStyle='rgba(255,255,255,.9)';c.lineWidth=2;c.stroke();
+ c.fillStyle='#08121f';c.font='800 15px Overpass, sans-serif';c.textAlign='center';c.fillText(deg(o.t),x+1,y+5.5);
+ c.font='800 11px "Overpass Mono", monospace';const lbl=s.id+' · '+windTxt(o),w=c.measureText(lbl).width+10;
+ c.fillStyle='rgba(6,14,26,.85)';c.beginPath();c.roundRect(x-w/2,y+R+5,w,17,5);c.fill();c.fillStyle='#e8f0f8';c.fillText(lbl,x,y+R+17.5);c.textAlign='left'}
+
+/* ================= FALLING SNOW, driven by the front over the 3J base ================= */
+let flakes=[];function initSnow(){const n=Math.round(W*H/2400);flakes=Array.from({length:n},(_,k)=>({x:Math.random()*W,y:Math.random()*H,r:.6+Math.random()*2,v:30+Math.random()*60,p:Math.random()*6,z:.5+Math.random(),q:k/n}));baseDirtyR=true}
+let hqI=0;
+function drawFx(c,dt,time){if(!fxOn)return;const o=STN.find(s=>s.id===BASE_ID).obs;
+ hqI+=(intensity(HQ.lon,HQ.lat,fd,false)*(resting>0?0:1)-hqI)*Math.min(1,dt*2);
+ const act=.08+hqI*.92,a=(o.dir+180)*DEG,sp=o.spd,wx=Math.sin(a)*sp*9,wy=-Math.cos(a)*sp*3;
+ c.fillStyle=`rgba(225,235,248,${hqI*(.07+gust*.16)})`;c.fillRect(0,0,W,H);
+ c.strokeStyle='rgba(240,246,255,.55)';c.fillStyle='rgba(255,255,255,.85)';
+ for(const f of flakes){const vx=(wx+Math.sin(time*1.3+f.p)*25)*f.z,vy=(f.v+wy)*f.z;f.x+=vx*dt;f.y+=vy*dt;
+  if(f.y>H+20){f.y=-20;f.x=Math.random()*W*1.4}if(f.x<-30){f.x=W+30;f.y=Math.random()*H}if(f.x>W+30)f.x=-30;
+  if(f.q>act)continue;
+  if(sp>22&&f.r>1.4){c.lineWidth=f.r*.7;c.globalAlpha=.4+f.r/5;c.beginPath();c.moveTo(f.x,f.y);c.lineTo(f.x-vx*.035,f.y-vy*.035);c.stroke()}
+  else{c.globalAlpha=.35+f.r/4;c.beginPath();c.arc(f.x,f.y,f.r,0,7);c.fill()}}
+ c.globalAlpha=1}
+
+function render(dt,time){if(baseDirty){drawBase();baseDirty=false;baseDirtyR=true}
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(base,0,0);ctx.setTransform(DPR,0,0,DPR,0,0);
+ drawRadar(ctx,dt);drawHQ(ctx,time);for(const s of STN)drawStation(ctx,s);drawFx(ctx,dt,time)}
+function update(dt){nextGust-=dt;if(nextGust<=0){gustTarget=gustTarget>0?0:rnd(.5,1);nextGust=gustTarget>0?rnd(1.5,3):rnd(3,7)}
+ gust+=(gustTarget-gust)*Math.min(1,dt*1.8)*(.3+hqI);
+ if(!playing)return;simMin+=dt*SIM_PER_SEC;snowTotal+=hqI*dt*.045;
+ if(resting>0){resting-=dt;if(resting<=0){seed++;fd=D0}return}
+ fd+=SPEED*dt;if(fd>D1){resting=REST}}
+
+/* ================= CONTROLS ================= */
+document.getElementById('pbody').addEventListener('click',e=>{const r=e.target.closest('.st');if(!r)return;selId=r.dataset.id;ui()});
+document.getElementById('tog').onclick=()=>document.getElementById('panel').classList.toggle('open');
+document.getElementById('zin').onclick=()=>zoomAt((W-panelW())/2,H/2,1.4);
+document.getElementById('zout').onclick=()=>zoomAt((W-panelW())/2,H/2,1/1.4);
+document.getElementById('home').onclick=fit;
+document.getElementById('radar').onclick=e=>{radarOn=!radarOn;e.currentTarget.setAttribute('aria-pressed',radarOn)};
+document.getElementById('fx').onclick=e=>{fxOn=!fxOn;e.currentTarget.setAttribute('aria-pressed',fxOn)};
+document.getElementById('play').onclick=e=>{playing=!playing;e.currentTarget.textContent=playing?'❚❚':'▶';radarLabel()};
+
+const ptrs=new Map();let moved=0,pinch=null;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=0;cv.classList.add('drag');
+ if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
+cv.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;
+ if(ptrs.size===1){view.lon-=dx/(COS*view.k);view.lat+=dy/view.k;moved+=Math.abs(dx)+Math.abs(dy);baseDirty=true}
+ p.x=e.clientX;p.y=e.clientY;
+ if(ptrs.size===2){const [a,b]=[...ptrs.values()],dd=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)zoomAt((a.x+b.x)/2,(a.y+b.y)/2,dd/pinch);pinch=dd;moved=99}});
+const up=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!ptrs.size)cv.classList.remove('drag');
+ if(moved<6&&e.type==='pointerup'){let best=null,bd=30;for(const s of STN){const [x,y]=P(s.lon,s.lat),q=Math.hypot(x-e.clientX,y-e.clientY);if(q<bd){bd=q;best=s}}
+  if(best){selId=best.id;ui();if(innerWidth<=900)document.getElementById('panel').classList.add('open')}}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*.0015))},{passive:false});
+
+/* ================= START ================= */
+addEventListener('resize',resize);resize();
+if(document.fonts)document.fonts.ready.then(()=>baseDirty=true);
+fd=D0+(D1-D0)*.18;tick();radarLabel();setInterval(tick,1000);setInterval(radarLabel,2000);
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);render(dt,now/1000);requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
